@@ -9,11 +9,17 @@ import { sound } from '../audio/sound-synth.js';
 import { speech } from '../speech/speech-engine.js';
 import { CURRICULUM } from '../data/curriculum.js';
 
+// Profile/theme/skill strings are interpolated into innerHTML — escape them.
+const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+));
+
 export class ParentPortal {
   constructor(modalElement, onProfileUpdated) {
     this.modal = modalElement;
     this.onProfileUpdated = onProfileUpdated;
     this.hasServerGeminiKey = false;
+    this.lastFocused = null;
     this.init();
   }
 
@@ -31,17 +37,27 @@ export class ParentPortal {
   }
 
   open() {
+    if (!this.modal) return;
+    this.lastFocused = document.activeElement;
     this.render();
     this.modal.classList.add('active');
-    setTimeout(() => {
-      this.drawRadarChart();
-    }, 100);
+    this.modal.setAttribute('aria-hidden', 'false');
+    this.modal.querySelector('#btn-close-portal')?.focus();
+    setTimeout(() => this.drawRadarChart(), 100);
     sound.play('pageFlip');
   }
 
   close() {
+    if (!this.modal?.classList.contains('active')) return;
     this.modal.classList.remove('active');
+    this.modal.setAttribute('aria-hidden', 'true');
+    if (this.lastFocused?.focus) this.lastFocused.focus();
     sound.play('pop');
+  }
+
+  setStatus(message) {
+    const el = this.modal?.querySelector('#portal-status');
+    if (el) el.textContent = message;
   }
 
   render() {
@@ -50,7 +66,7 @@ export class ParentPortal {
     const overallScore = mastery.getOverallMastery();
 
     this.modal.innerHTML = `
-      <div class="glass-panel gold-border" style="max-width: 920px; width: 92%; max-height: 90vh; overflow-y: auto; padding: 32px; background: rgba(14, 18, 38, 0.96); border-radius: var(--radius-xl); box-shadow: 0 0 60px rgba(0,0,0,0.8);">
+      <div class="glass-panel gold-border parent-portal-card">
         
         <!-- Header -->
         <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--gold-border); padding-bottom: 16px; margin-bottom: 24px;">
@@ -65,7 +81,7 @@ export class ParentPortal {
               </p>
             </div>
           </div>
-          <button class="btn-secondary btn-icon" id="btn-close-portal" style="font-size: 1.2rem;">✕</button>
+          <button type="button" class="btn-secondary btn-icon" id="btn-close-portal" style="font-size: 1.2rem;" aria-label="Close parent chronicle"><span aria-hidden="true">✕</span></button>
         </div>
 
         <!-- Metric Badges Row -->
@@ -90,12 +106,12 @@ export class ParentPortal {
         </div>
 
         <!-- Radar Chart & Dimension Progress -->
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-bottom: 32px;">
+        <div class="parent-portal-grid-2">
           <div class="glass-panel" style="padding: 20px; display: flex; flex-direction: column; align-items: center;">
             <h3 style="font-family: var(--font-title); font-size: 1.1rem; color: var(--text-cosmic-light); margin-bottom: 12px;">
               Cognitive Mastery Radar
             </h3>
-            <canvas id="mastery-radar-canvas" width="340" height="300" style="max-width: 100%;"></canvas>
+            <canvas id="mastery-radar-canvas" width="340" height="300" style="max-width: 100%; height: auto;" role="img" aria-label="Radar chart of skill mastery; exact percentages are listed in the Curricular Skill Breakdown beside it"></canvas>
           </div>
 
           <div class="glass-panel" style="padding: 20px;">
@@ -106,11 +122,11 @@ export class ParentPortal {
               ${Object.values(stats.skills).map(s => `
                 <div>
                   <div style="display: flex; justify-content: space-between; font-size: 0.85rem; font-family: var(--font-kids); margin-bottom: 4px;">
-                    <span>${s.label}</span>
-                    <strong style="color: var(--gold-glow);">${s.score}%</strong>
+                    <span>${escapeHtml(s.label)}</span>
+                    <strong style="color: var(--gold-glow);">${Math.min(100, Math.max(0, Number(s.score) || 0))}%</strong>
                   </div>
                   <div style="height: 8px; background: rgba(255,255,255,0.08); border-radius: 4px; overflow: hidden;">
-                    <div style="width: ${s.score}%; height: 100%; background: linear-gradient(90deg, #4deeea, #ffd166); border-radius: 4px;"></div>
+                    <div style="width: ${Math.min(100, Math.max(0, Number(s.score) || 0))}%; height: 100%; background: linear-gradient(90deg, #4deeea, #ffd166); border-radius: 4px;"></div>
                   </div>
                 </div>
               `).join('')}
@@ -137,12 +153,14 @@ export class ParentPortal {
             </span>
           </div>
 
-          <div style="display: flex; gap: 10px; margin-top: 14px;">
-            <input type="password" id="portal-gemini-key-input" placeholder="Paste your Google Gemini API Key here (AIzaSy...)" style="flex: 1; padding: 10px 14px; background: rgba(0,0,0,0.5); border: 1px solid var(--gold-border); border-radius: var(--radius-md); color: #fff; font-family: var(--font-kids); font-size: 0.95rem;" />
-            <button class="btn-primer" id="btn-save-gemini-key">
+          <div class="parent-portal-row">
+            <label class="parent-portal-key-label" for="portal-gemini-key-input" style="position:absolute;left:-9999px;">Google Gemini API key (optional)</label>
+            <input type="password" id="portal-gemini-key-input" autocomplete="off" placeholder="Optional: paste a Google Gemini API key" style="padding: 10px 14px; background: rgba(0,0,0,0.5); border: 1px solid var(--gold-border); border-radius: var(--radius-md); color: #fff; font-family: var(--font-kids); font-size: 0.95rem;" />
+            <button type="button" class="btn-primer" id="btn-save-gemini-key">
               Save AI Key
             </button>
           </div>
+          <p style="color: var(--text-cosmic-muted); font-size: 0.8rem; margin-top: 8px;">No key needed — the built-in tutor works offline. A saved key stays on this computer (server-side config, never served as a file).</p>
         </div>
 
         <!-- Bedtime Story Weaver Module -->
@@ -154,17 +172,17 @@ export class ParentPortal {
                 Bedtime Fable Weaver
               </h3>
             </div>
-            <button class="btn-primer" id="btn-generate-bedtime" style="background: linear-gradient(135deg, #ff758c 0%, #ff7eb3 100%);">
+            <button type="button" class="btn-primer" id="btn-generate-bedtime" style="background: linear-gradient(135deg, #ff758c 0%, #ff7eb3 100%);">
               ✨ Craft Tonight's Story
             </button>
           </div>
           <p style="color: var(--text-cosmic-muted); font-size: 0.9rem; margin-bottom: 16px;">
-            The Primer weaves ${profile.name}'s daily triumphs into a personalized bedtime story celebrating their bravery and newly mastered concepts.
+            The Primer weaves ${escapeHtml(profile.name)}'s daily triumphs into a personalized bedtime story celebrating their bravery and newly mastered concepts.
           </p>
           <div id="bedtime-story-container" style="display: none; background: rgba(0,0,0,0.3); border-radius: var(--radius-md); padding: 18px; border: 1px dashed rgba(255,255,255,0.2);">
-            <div id="bedtime-story-text" style="font-family: var(--font-story); font-size: 1.15rem; line-height: 1.8; color: #fdfaf4; margin-bottom: 14px;"></div>
+            <div id="bedtime-story-text" aria-live="polite" style="font-family: var(--font-story); font-size: 1.15rem; line-height: 1.8; color: #fdfaf4; margin-bottom: 14px;"></div>
             <div style="display: flex; gap: 10px;">
-              <button class="btn-secondary" id="btn-read-bedtime-aloud">🔊 Listen Together</button>
+              <button type="button" class="btn-secondary" id="btn-read-bedtime-aloud"><span aria-hidden="true">🔊</span> Listen Together</button>
             </div>
           </div>
         </div>
@@ -176,40 +194,46 @@ export class ParentPortal {
           </h3>
           <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 20px;">
             <div>
-              <label style="font-size: 0.85rem; color: var(--text-cosmic-muted); display: block; margin-bottom: 6px;">Learner's Name</label>
-              <input type="text" id="portal-child-name" value="${profile.name}" style="width: 100%; padding: 10px 14px; background: rgba(0,0,0,0.4); border: 1px solid var(--gold-border); border-radius: var(--radius-md); color: #fff; font-family: var(--font-kids); font-size: 1rem;" />
+              <label for="portal-child-name" style="font-size: 0.85rem; color: var(--text-cosmic-muted); display: block; margin-bottom: 6px;">Learner's Name</label>
+              <input type="text" id="portal-child-name" autocomplete="off" maxlength="40" value="${escapeHtml(profile.name)}" style="width: 100%; padding: 10px 14px; background: rgba(0,0,0,0.4); border: 1px solid var(--gold-border); border-radius: var(--radius-md); color: #fff; font-family: var(--font-kids); font-size: 1rem;" />
             </div>
 
             <div>
-              <label style="font-size: 0.85rem; color: var(--text-cosmic-muted); display: block; margin-bottom: 6px;">Age Level</label>
+              <label for="portal-child-age" style="font-size: 0.85rem; color: var(--text-cosmic-muted); display: block; margin-bottom: 6px;">Age Level (4–11)</label>
               <input type="number" id="portal-child-age" min="4" max="11" value="${profile.age}" style="width: 100%; padding: 10px 14px; background: rgba(0,0,0,0.4); border: 1px solid var(--gold-border); border-radius: var(--radius-md); color: #fff; font-family: var(--font-kids); font-size: 1rem;" />
             </div>
 
             <div>
-              <label style="font-size: 0.85rem; color: var(--text-cosmic-muted); display: block; margin-bottom: 6px;">Enchanted Theme World</label>
+              <label for="portal-theme-select" style="font-size: 0.85rem; color: var(--text-cosmic-muted); display: block; margin-bottom: 6px;">Enchanted Theme World</label>
               <select id="portal-theme-select" style="width: 100%; padding: 10px 14px; background: #12172b; border: 1px solid var(--gold-border); border-radius: var(--radius-md); color: #fff; font-family: var(--font-kids); font-size: 1rem;">
-                ${CURRICULUM.themes.map(t => `<option value="${t.id}" ${t.id === profile.currentTheme ? 'selected' : ''}>${t.icon} ${t.name}</option>`).join('')}
+                ${CURRICULUM.themes.map(t => `<option value="${escapeHtml(t.id)}" ${t.id === profile.currentTheme ? 'selected' : ''}>${escapeHtml(t.icon)} ${escapeHtml(t.name)}</option>`).join('')}
               </select>
             </div>
           </div>
 
-          <button class="btn-primer" id="btn-save-profile">
+          <button type="button" class="btn-primer" id="btn-save-profile">
             💾 Save Apprentice Settings
           </button>
+          <p class="parent-portal-status" id="portal-status" aria-live="polite"></p>
         </div>
 
       </div>
     `;
 
     // Bind event listeners
-    this.modal.querySelector('#btn-close-portal').addEventListener('click', () => this.close());
+    this.modal.querySelector('#btn-close-portal')?.addEventListener('click', () => this.close());
+    this.modal.onclick = (e) => { if (e.target === this.modal) this.close(); };
     
-    this.modal.querySelector('#btn-generate-bedtime').addEventListener('click', () => {
+    this.modal.querySelector('#btn-generate-bedtime')?.addEventListener('click', () => {
       this.generateBedtimeStory();
     });
 
-    this.modal.querySelector('#btn-save-gemini-key').addEventListener('click', async () => {
+    this.modal.querySelector('#btn-save-gemini-key')?.addEventListener('click', async () => {
       const key = this.modal.querySelector('#portal-gemini-key-input').value.trim();
+      if (!key) {
+        this.setStatus('No key entered — nothing changed. The built-in tutor keeps working without one.');
+        return;
+      }
       try {
         const resp = await fetch('/api/config', {
           method: 'POST',
@@ -220,23 +244,26 @@ export class ParentPortal {
           const res = await resp.json();
           this.hasServerGeminiKey = res.hasKey;
           sound.play('sparkle');
-          alert('Gemini API configuration saved successfully!');
           this.render();
+          this.setStatus('Gemini API key saved on this computer.');
+        } else {
+          this.setStatus('The server could not save that key.');
         }
       } catch (e) {
-        alert('Could not reach backend to save key.');
+        this.setStatus('Could not reach the local server — is server.py running?');
       }
     });
 
-    this.modal.querySelector('#btn-save-profile').addEventListener('click', () => {
-      const name = this.modal.querySelector('#portal-child-name').value.trim() || 'Nell';
-      const age = parseInt(this.modal.querySelector('#portal-child-age').value, 10) || 6;
+    this.modal.querySelector('#btn-save-profile')?.addEventListener('click', () => {
+      const name = (this.modal.querySelector('#portal-child-name').value.trim() || 'Nell').slice(0, 40);
+      const ageRaw = parseInt(this.modal.querySelector('#portal-child-age').value, 10);
+      const age = Number.isFinite(ageRaw) ? Math.min(11, Math.max(4, ageRaw)) : 6;
       const theme = this.modal.querySelector('#portal-theme-select').value;
 
       contextMemory.updateProfile({ name, age, currentTheme: theme });
       sound.play('sparkle');
       if (this.onProfileUpdated) this.onProfileUpdated();
-      alert(`Settings saved! The Primer is now tailored for ${name} in the ${theme} world.`);
+      this.setStatus(`Saved! The Primer is now tailored for ${name} (age ${age}).`);
     });
   }
 

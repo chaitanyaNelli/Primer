@@ -309,3 +309,43 @@
   color: var(--text-parchment-muted);
   margin-left: 14px;
 }
+
+/* --- a11y/mobile pass --- */
+/* Brand + profile are now real <button>s: strip UA button chrome. */
+button.brand-section, button.learner-profile-chip {
+  background: none; border: none; color: inherit; font: inherit; text-align: left;
+}
+button.learner-profile-chip { background: rgba(255,255,255,0.06); border: 1px solid var(--gold-border); }
+.main-stage > *, .codex-book-wrapper, .companion-panel { min-width: 0; }
+.brand-title, .brand-subtitle { display: block; }
+.realm-tab { white-space: nowrap; }
+
+@media (max-width: 1100px) {
+  .primer-header { flex-wrap: wrap; height: auto; padding: 10px 16px; row-gap: 10px; }
+  .realm-nav { order: 3; width: 100%; justify-content: center; overflow-x: auto; scrollbar-width: none; }
+  .realm-nav::-webkit-scrollbar { display: none; }
+  .header-actions { margin-left: auto; }
+}
+@media (max-width: 640px) {
+  .primer-header { padding: 8px 10px; column-gap: 8px; }
+  .brand-subtitle, .learner-info, .chronicle-label { display: none; }
+  .brand-icon { width: 36px; height: 36px; font-size: 1.1rem; }
+  .brand-title { font-size: 1.05rem; }
+  .brand-section { gap: 8px; }
+  .header-actions { gap: 6px; }
+  .header-actions .btn-secondary { padding: 8px 12px; }
+  .btn-icon { width: 40px; height: 40px; flex: none; }
+  .learner-profile-chip { padding: 4px; }
+  .realm-nav { padding: 4px; gap: 4px; justify-content: stretch; }
+  .realm-tab { flex: 1 1 0; min-width: 0; justify-content: center; padding: 8px 4px; font-size: 0.78rem; gap: 4px; white-space: normal; text-align: center; line-height: 1.15; }
+  .main-stage { padding: 12px 10px 20px; gap: 14px; }
+  .codex-book-wrapper { min-height: 0; }
+  .codex-book { border-radius: 20px; box-shadow: 0 14px 34px rgba(0,0,0,0.6), 0 0 0 4px #2b1f13, 0 0 0 6px var(--gold-border), inset 0 0 50px rgba(180,130,60,0.22); }
+  .book-header { flex-wrap: wrap; gap: 6px; padding: 14px 16px 10px; }
+  .book-realm-title { font-size: 1.1rem; }
+  .book-sublevel { font-size: 0.78rem; }
+  .codex-content-body { padding: 16px 14px; overflow-x: hidden; }
+  .book-footer { padding: 10px 16px; }
+  .progress-label { margin-left: 10px; font-size: 0.78rem; white-space: nowrap; }
+  .corner-filigree { width: 26px; height: 26px; }
+}

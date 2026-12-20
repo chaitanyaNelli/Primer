@@ -3,7 +3,7 @@
    Inspired by The Young Lady's Illustrated Primer
    ========================================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700;900&family=Outfit:wght@300;400;500;600;700;800&family=Fredoka:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,800;1,600&display=swap');
+/* Fonts are loaded once via <link> in index.html (no duplicate @import). */
 
 :root {
   /* Celestial & Parchment Palette */
@@ -229,4 +229,30 @@ html, body {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--gold-glow);
+}
+
+/* --- a11y/mobile pass --- */
+button { font: inherit; }
+input, textarea, select { user-select: text; -webkit-user-select: text; max-width: 100%; }
+img, canvas, svg, video { max-width: 100%; }
+:focus-visible {
+  outline: 3px solid var(--starlight-cyan);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.realm-tab:focus-visible, .btn-primer:focus-visible, .btn-secondary:focus-visible {
+  outline-color: var(--gold-glow);
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .animate-float, .animate-glow, .brand-icon, .avatar-character-svg,
+  .avatar-aura, .target-image-display, .story-art-emoji, .crystal-orb,
+  .number-rover-marker, .mic-ring { animation: none !important; }
+  /* Breathing orb still changes size, just without the long glide. */
+  .breathing-orb { transition-duration: 0.01ms !important; }
 }

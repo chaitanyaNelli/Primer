@@ -47,13 +47,17 @@ class PrimerApp {
     const canvas = document.getElementById('starfield-canvas');
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
     let width = (canvas.width = window.innerWidth);
     let height = (canvas.height = window.innerHeight);
+    let rafId = null;
 
     window.addEventListener('resize', () => {
       width = canvas.width = window.innerWidth;
       height = canvas.height = window.innerHeight;
+      if (reduceMotion.matches) drawFrame(false); // repaint static sky at new size
     });
 
     const stars = Array.from({ length: 85 }, () => ({
@@ -65,7 +69,7 @@ class PrimerApp {
       alphaSpeed: (Math.random() * 0.02 + 0.005) * (Math.random() > 0.5 ? 1 : -1)
     }));
 
-    const animate = () => {
+    const drawFrame = (move) => {
       ctx.clearRect(0, 0, width, height);
 
       // Deep space gradient
@@ -77,16 +81,20 @@ class PrimerApp {
       ctx.fillRect(0, 0, width, height);
 
       stars.forEach(star => {
-        star.y -= star.speed;
-        if (star.y < 0) {
-          star.y = height;
-          star.x = Math.random() * width;
+        if (move) {
+          star.y -= star.speed;
+          if (star.y < 0) {
+            star.y = height;
+            star.x = Math.random() * width;
+          }
+          star.alpha += star.alphaSpeed;
+          if (star.alpha > 0.95 || star.alpha < 0.2) {
+            star.alphaSpeed = -star.alphaSpeed;
+          }
         }
-
-        star.alpha += star.alphaSpeed;
-        if (star.alpha > 0.95 || star.alpha < 0.2) {
-          star.alphaSpeed = -star.alphaSpeed;
-        }
+        // Keep stars on-canvas after a shrink-resize.
+        if (star.x > width) star.x = Math.random() * width;
+        if (star.y > height) star.y = Math.random() * height;
 
         ctx.fillStyle = `rgba(255, 230, 160, ${star.alpha})`;
         ctx.beginPath();
@@ -94,10 +102,25 @@ class PrimerApp {
         ctx.fill();
       });
 
-      requestAnimationFrame(animate);
     };
 
-    animate();
+    const animate = () => {
+      drawFrame(true);
+      rafId = requestAnimationFrame(animate);
+    };
+    const start = () => {
+      if (reduceMotion.matches) { drawFrame(false); return; } // static sky, no loop
+      if (rafId === null && !document.hidden) animate();
+    };
+    const stop = () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      rafId = null;
+    };
+    document.addEventListener('visibilitychange', () => (document.hidden ? stop() : start()));
+    if (typeof reduceMotion.addEventListener === 'function') {
+      reduceMotion.addEventListener('change', () => { stop(); start(); });
+    }
+    start();
   }
 
   initUI() {
@@ -122,13 +145,15 @@ class PrimerApp {
   }
 
   switchRealm(realmKey) {
+    if (!['reading', 'writing', 'math'].includes(realmKey)) return;
     this.currentRealm = realmKey;
     sound.play('pageFlip');
 
     // Update active tab button
     document.querySelectorAll('.realm-tab').forEach(tab => {
-      if (tab.dataset.realm === realmKey) tab.classList.add('active');
-      else tab.classList.remove('active');
+      const isActive = tab.dataset.realm === realmKey;
+      tab.classList.toggle('active', isActive);
+      tab.setAttribute('aria-pressed', String(isActive));
     });
 
     // Update header labels
@@ -139,9 +164,10 @@ class PrimerApp {
     };
 
     const info = realmTitles[realmKey];
-    document.getElementById('book-realm-title').textContent = info.title;
-    document.getElementById('book-realm-sublevel').textContent = info.sub;
-    document.getElementById('book-realm-icon').textContent = info.icon;
+    const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+    setText('book-realm-title', info.title);
+    setText('book-realm-sublevel', info.sub);
+    setText('book-realm-icon', info.icon);
 
     // Mount corresponding module
     if (realmKey === 'reading') this.readingRealm.mount();
@@ -155,49 +181,78 @@ class PrimerApp {
     const profile = contextMemory.profile;
     const stats = mastery.state;
 
-    document.getElementById('header-learner-name').textContent = profile.name;
-    document.getElementById('header-learner-level').textContent = `Lvl ${stats.level} • ⭐ ${stats.stars}`;
-    document.getElementById('header-learner-avatar').textContent = profile.avatar || '🦉';
+    const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+    setText('header-learner-name', profile.name || 'Explorer');
+    setText('header-learner-level', `Lvl ${stats.level} • ⭐ ${stats.stars}`);
+    setText('header-learner-avatar', profile.avatar || '🦉');
 
     this.updateProgressIndicator();
   }
 
   updateProgressIndicator() {
-    const score = mastery.getOverallMastery();
+    const raw = Number(mastery.getOverallMastery());
+    const score = Number.isFinite(raw) ? Math.min(100, Math.max(0, Math.round(raw))) : 0;
     const fill = document.getElementById('book-progress-fill');
     const label = document.getElementById('book-progress-label');
+    const track = document.getElementById('book-progress-track');
     if (fill) fill.style.width = `${score}%`;
     if (label) label.textContent = `${score}% Mastery`;
+    if (track) track.setAttribute('aria-valuenow', String(score));
   }
 
   bindEvents() {
+    const on = (id, handler) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('click', handler);
+      return el;
+    };
+
     // Realm switcher buttons
     document.querySelectorAll('.realm-tab').forEach(tab => {
-      tab.addEventListener('click', () => {
-        this.switchRealm(tab.dataset.realm);
-      });
+      tab.addEventListener('click', () => this.switchRealm(tab.dataset.realm));
     });
 
-    // Parent Portal button & profile chip
-    document.getElementById('btn-open-parent-portal').addEventListener('click', () => {
-      this.parentPortal.open();
-    });
+    on('brand-logo-btn', () => this.switchRealm('reading'));
+    on('btn-open-parent-portal', () => this.parentPortal?.open());
+    on('learner-profile-btn', () => this.parentPortal?.open());
+    on('btn-manual-mindful-pause', () => this.mindfulPause?.open());
 
-    document.getElementById('learner-profile-btn').addEventListener('click', () => {
-      this.parentPortal.open();
-    });
-
-    // Mindful Pause trigger button
-    document.getElementById('btn-manual-mindful-pause').addEventListener('click', () => {
-      this.mindfulPause.open();
-    });
-
-    // Audio mute toggle
-    const soundToggle = document.getElementById('btn-toggle-sound');
-    soundToggle.addEventListener('click', () => {
+    // Audio mute toggle (keep the emoji in its aria-hidden span)
+    const soundToggle = on('btn-toggle-sound', () => {
       const isMuted = sound.toggleMute();
-      soundToggle.textContent = isMuted ? '🔇' : '🔊';
+      const icon = soundToggle.querySelector('span') || soundToggle;
+      icon.textContent = isMuted ? '🔇' : '🔊';
       soundToggle.title = isMuted ? 'Unmute Sound' : 'Mute Sound';
+      soundToggle.setAttribute('aria-label', isMuted ? 'Unmute sound' : 'Mute sound');
+      soundToggle.setAttribute('aria-pressed', String(isMuted));
+    });
+
+    // Keyboard realm switching: 1/2/3 anywhere (not while typing / in a
+    // modal), Left/Right arrows when focus is on a realm tab.
+    const realmOrder = ['reading', 'writing', 'math'];
+    document.addEventListener('keydown', (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target;
+      const isTyping = target && (target.isContentEditable ||
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+      if (e.key === 'Escape') {
+        if (this.parentPortal?.modal?.classList.contains('active')) this.parentPortal.close();
+        else if (this.mindfulPause?.isActive) this.mindfulPause.close();
+        return;
+      }
+      if (isTyping) return;
+      const modalOpen = document.querySelector('.mindful-modal-backdrop.active');
+      if (modalOpen) return;
+      if (['1', '2', '3'].includes(e.key)) {
+        this.switchRealm(realmOrder[Number(e.key) - 1]);
+      } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') &&
+                 target?.classList?.contains('realm-tab')) {
+        e.preventDefault();
+        const delta = e.key === 'ArrowRight' ? 1 : -1;
+        const next = realmOrder[(realmOrder.indexOf(this.currentRealm) + delta + 3) % 3];
+        this.switchRealm(next);
+        document.querySelector(`.realm-tab[data-realm="${next}"]`)?.focus();
+      }
     });
 
     // Global first click unlocks audio context

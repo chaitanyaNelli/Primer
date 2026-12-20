@@ -15,6 +15,7 @@ class SoundSynthesizer {
     if (this.ctx) return;
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.setValueAtTime(0.3, this.ctx.currentTime);
@@ -28,7 +29,9 @@ class SoundSynthesizer {
   unlock() {
     if (!this.ctx) this.init();
     if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume();
+      // resume() returns a promise that rejects if called without a gesture.
+      const resumed = this.ctx.resume();
+      if (resumed?.catch) resumed.catch(() => {});
     }
   }
 
@@ -46,7 +49,7 @@ class SoundSynthesizer {
   play(type = 'sparkle') {
     if (this.isMuted) return;
     this.unlock();
-    if (!this.ctx) return;
+    if (!this.ctx || !this.masterGain) return;
 
     const t = this.ctx.currentTime;
 
@@ -139,7 +142,7 @@ class SoundSynthesizer {
 
   playPageFlip(t) {
     // Soft noise burst simulating paper
-    const bufferSize = this.ctx.sampleRate * 0.15;
+    const bufferSize = Math.floor(this.ctx.sampleRate * 0.15);
     const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
     const output = buffer.getChannelData(0);
     for (let i = 0; i < bufferSize; i++) {

@@ -43,19 +43,31 @@
 - Python 3.8+ (No external pip dependencies required!)
 - Any modern web browser (Chrome, Edge, Safari, Firefox)
 
-### 2. Configuration (Optional Google Gemini Key)
-Copy the example environment file and insert your free key from [Google AI Studio](https://aistudio.google.com/app/apikey):
+### 2. Run the Server (no API key needed)
 ```bash
-cp .env.example .env
-# Edit .env and set: GEMINI_API_KEY=your_key_here
-```
-*(Note: If no API key is provided, the application runs on a built-in multi-tier adaptive procedural AI engine).*
-
-### 3. Run the Server
-```bash
-python server.py
+python3 server.py
 ```
 Open **[http://localhost:8000](http://localhost:8000)** in your browser!
+
+The Primer works fully without any key: a built-in adaptive procedural engine
+powers the tutor, stories, and challenges. The server binds to `127.0.0.1`
+only (override with `PRIMER_HOST` / `PRIMER_PORT` if you really mean to), and
+only serves allow-listed static assets — `.env`, `config.json`, progress data,
+and source files are never served over HTTP.
+
+### 3. Optional: Google Gemini Key
+For live Gemini-generated stories/chat, either paste a free key from
+[Google AI Studio](https://aistudio.google.com/app/apikey) into the Parent
+Chronicle (📜) — it is stored server-side in `config.json` with private file
+permissions — or copy `.env.example` to `.env` and set `GEMINI_API_KEY` there.
+
+### ⌨️ Keyboard & Accessibility
+- `1` / `2` / `3` switch between Reading, Writing, and Math; `←` / `→` move
+  between realm tabs when a tab is focused; `Esc` closes dialogs.
+- All controls are reachable by keyboard with visible focus rings, icon
+  buttons carry screen-reader labels, and `prefers-reduced-motion` disables
+  the animated starfield and decorative animation.
+- The layout stacks for phone widths (~375px) with no horizontal scrolling.
 
 ---
 

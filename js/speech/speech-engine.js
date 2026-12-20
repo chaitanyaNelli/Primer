@@ -21,9 +21,9 @@ class SpeechEngine {
     const load = () => {
       this.voices = this.synth.getVoices();
       // Look for pleasant, clear English voices
-      this.selectedVoice = this.voices.find(v => 
-        (v.name.includes('Natural') || v.name.includes('Google') || v.name.includes('Samantha') || v.name.includes('Zira') || v.name.includes('Jenny') || v.name.includes('Ava') || v.name.includes('Female')) && v.lang.startsWith('en')
-      ) || this.voices.find(v => v.lang.startsWith('en')) || this.voices[0];
+      this.selectedVoice = this.voices.find(v =>
+        (v.name.includes('Natural') || v.name.includes('Google') || v.name.includes('Samantha') || v.name.includes('Zira') || v.name.includes('Jenny') || v.name.includes('Ava') || v.name.includes('Female')) && (v.lang || '').startsWith('en')
+      ) || this.voices.find(v => (v.lang || '').startsWith('en')) || this.voices[0] || null;
     };
 
     load();
@@ -46,6 +46,8 @@ class SpeechEngine {
    * Speak text with expressive, gentle pacing suited for a child tutor
    */
   speak(text, { rate = 0.9, pitch = 1.15, onStart = null, onEnd = null } = {}) {
+    text = String(text ?? '').trim();
+    if (!text) { if (onEnd) onEnd(); return; }
     if (!this.synth) {
       if (onStart) onStart();
       setTimeout(() => { if (onEnd) onEnd(); }, 2000);
@@ -57,8 +59,8 @@ class SpeechEngine {
 
     const utterance = new SpeechSynthesisUtterance(text);
     if (this.selectedVoice) utterance.voice = this.selectedVoice;
-    utterance.rate = rate;
-    utterance.pitch = pitch;
+    utterance.rate = Math.min(2, Math.max(0.5, Number(rate) || 0.9));
+    utterance.pitch = Math.min(2, Math.max(0.5, Number(pitch) || 1.15));
 
     utterance.onstart = () => {
       if (this.onSpeakingStateChange) this.onSpeakingStateChange(true);
@@ -79,10 +81,16 @@ class SpeechEngine {
     this.synth.speak(utterance);
   }
 
+  stop() {
+    if (this.synth) this.synth.cancel();
+    if (this.onSpeakingStateChange) this.onSpeakingStateChange(false);
+  }
+
   /**
    * Listen to the child reading aloud
    */
   listen(onResult, onError) {
+    if (this.isListening) return; // recognition.start() throws if already running
     if (!this.recognition) {
       console.log('Speech recognition not supported in this browser. Simulating voice check.');
       if (onError) onError('Speech recognition not available on this browser.');
@@ -96,9 +104,9 @@ class SpeechEngine {
 
       this.recognition.onresult = (event) => {
         this.isListening = false;
-        const transcript = event.results[0][0].transcript.trim().toLowerCase();
-        const confidence = event.results[0][0].confidence;
-        if (onResult) onResult(transcript, confidence);
+        const result = event.results?.[0]?.[0];
+        if (!result) { if (onError) onError('no-speech'); return; }
+        if (onResult) onResult(result.transcript.trim().toLowerCase(), result.confidence);
       };
 
       this.recognition.onerror = (event) => {

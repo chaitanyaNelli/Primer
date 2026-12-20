@@ -8,9 +8,17 @@ import { tutor } from '../ai/primer-tutor.js';
 import { sound } from '../audio/sound-synth.js';
 import { contextMemory } from '../ai/context-memory.js';
 
+// Profile names / AI text are interpolated into innerHTML below — escape them.
+const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+));
+
 export class CompanionUI {
   constructor(containerElement) {
     this.container = containerElement;
+    this.currentHints = null;
+    this.unlockedHintIndex = 0;
+    this.isAsking = false;
     this.currentMood = 'curious';
     this.isSpeaking = false;
     this.speechTimeout = null;
@@ -18,6 +26,7 @@ export class CompanionUI {
   }
 
   init() {
+    if (!this.container) return;
     this.render();
 
     tutor.onStateChange = ({ mood, dialogueText }) => {
@@ -43,8 +52,8 @@ export class CompanionUI {
     this.container.innerHTML = `
       <div class="companion-card gold-border">
         <div class="avatar-viewport">
-          <div class="avatar-aura ${this.currentMood}" id="companion-aura"></div>
-          <div id="companion-svg-container" class="avatar-character-svg" title="Click to hear me speak!">
+          <div class="avatar-aura ${this.currentMood}" id="companion-aura" aria-hidden="true"></div>
+          <div id="companion-svg-container" class="avatar-character-svg" title="Click to hear me speak!" role="button" tabindex="0" aria-label="Aether the companion — activate to hear the current message">
             ${this.getAvatarSVG(this.currentMood)}
           </div>
         </div>
@@ -54,11 +63,11 @@ export class CompanionUI {
           <span id="companion-mood-label">Companion: Curious</span>
         </div>
 
-        <div class="companion-speech-bubble" id="companion-bubble">
-          <span id="companion-text">Welcome, ${profile.name}! I am Aether, your patient guide through the living pages of the Primer.</span>
+        <div class="companion-speech-bubble" id="companion-bubble" aria-live="polite">
+          <span id="companion-text">Welcome, ${escapeHtml(profile.name)}! I am Aether, your patient guide through the living pages of the Primer.</span>
         </div>
 
-        <div class="voice-wave-indicator" id="voice-wave-bars">
+        <div class="voice-wave-indicator" id="voice-wave-bars" aria-hidden="true">
           <div class="wave-bar"></div>
           <div class="wave-bar"></div>
           <div class="wave-bar"></div>
@@ -69,9 +78,9 @@ export class CompanionUI {
         <!-- Ask Aether Anything Chat Box -->
         <div style="width: 100%; margin-top: 14px; border-top: 1px solid rgba(255, 255, 255, 0.1); padding-top: 12px;">
           <div style="display: flex; gap: 6px;">
-            <input type="text" id="companion-ask-input" placeholder="Ask Aether any question..." style="flex: 1; padding: 8px 12px; border-radius: var(--radius-full); background: rgba(0,0,0,0.35); border: 1px solid var(--gold-border); color: #fff; font-family: var(--font-kids); font-size: 0.9rem; outline: none;" />
-            <button class="btn-secondary btn-icon" id="btn-companion-voice-ask" style="width: 34px; height: 34px; font-size: 0.9rem;" title="Speak question">🎙️</button>
-            <button class="btn-primer btn-icon" id="btn-companion-submit-ask" style="width: 34px; height: 34px; font-size: 0.9rem;" title="Send question">✨</button>
+            <input type="text" id="companion-ask-input" aria-label="Ask Aether any question" autocomplete="off" placeholder="Ask Aether any question..." style="flex: 1; padding: 8px 12px; border-radius: var(--radius-full); background: rgba(0,0,0,0.35); border: 1px solid var(--gold-border); color: #fff; font-family: var(--font-kids); font-size: 0.9rem; outline: none;" />
+            <button type="button" class="btn-secondary btn-icon" id="btn-companion-voice-ask" style="width: 34px; height: 34px; font-size: 0.9rem;" title="Speak question" aria-label="Speak your question"><span aria-hidden="true">🎙️</span></button>
+            <button type="button" class="btn-primer btn-icon" id="btn-companion-submit-ask" style="width: 34px; height: 34px; font-size: 0.9rem;" title="Send question" aria-label="Send question"><span aria-hidden="true">✨</span></button>
           </div>
         </div>
       </div>
@@ -79,7 +88,7 @@ export class CompanionUI {
       <div class="socratic-hints-card gold-border">
         <div class="hint-header-row">
           <span class="hint-title">💡 Socratic Guidance</span>
-          <button class="btn-primer btn-icon" id="btn-request-hint" style="width: 30px; height: 30px; font-size: 0.8rem;" title="Ask for next clue">✨</button>
+          <button type="button" class="btn-primer btn-icon" id="btn-request-hint" style="width: 30px; height: 30px; font-size: 0.8rem;" title="Ask for next clue" aria-label="Ask for the next clue"><span aria-hidden="true">✨</span></button>
         </div>
         <div class="hint-steps-ladder" id="socratic-hint-list">
           <div class="hint-step-item unlocked" id="hint-step-1">
@@ -92,9 +101,13 @@ export class CompanionUI {
     // Click companion to repeat message
     const svgEl = document.getElementById('companion-svg-container');
     if (svgEl) {
-      svgEl.addEventListener('click', () => {
-        const text = document.getElementById('companion-text').textContent;
-        speech.speak(text);
+      const repeat = () => {
+        const text = document.getElementById('companion-text')?.textContent;
+        if (text) speech.speak(text);
+      };
+      svgEl.addEventListener('click', repeat);
+      svgEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); repeat(); }
       });
     }
 
@@ -113,7 +126,9 @@ export class CompanionUI {
 
     const handleAsk = async () => {
       const q = askInput.value.trim();
-      if (!q) return;
+      if (!q || this.isAsking) return;
+      this.isAsking = true;
+      if (submitBtn) submitBtn.disabled = true;
       askInput.value = '';
       sound.play('pop');
       this.say("Thinking about your question... ✨");
@@ -137,6 +152,9 @@ export class CompanionUI {
         }
       } catch (e) {
         console.warn('Tutor chat API offline:', e);
+      } finally {
+        this.isAsking = false;
+        if (submitBtn) submitBtn.disabled = false;
       }
 
       const defaultReply = `That is a magnificent question, ${contextMemory.profile.name}! Everything in the universe is connected by invisible threads of wonder.`;
@@ -144,17 +162,26 @@ export class CompanionUI {
       speech.speak(defaultReply);
     };
 
-    submitBtn.addEventListener('click', handleAsk);
-    askInput.addEventListener('keydown', (e) => {
+    if (submitBtn) submitBtn.addEventListener('click', handleAsk);
+    if (askInput) askInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') handleAsk();
     });
 
-    voiceBtn.addEventListener('click', () => {
-      speech.listen((transcript) => {
-        askInput.value = transcript;
-        handleAsk();
-      });
-    });
+    if (voiceBtn) {
+      if (!speech.recognition) {
+        voiceBtn.disabled = true;
+        voiceBtn.title = 'Voice questions are not supported in this browser';
+        voiceBtn.setAttribute('aria-label', 'Voice questions are not supported in this browser');
+        voiceBtn.style.opacity = '0.45';
+      } else {
+        voiceBtn.addEventListener('click', () => {
+          speech.listen((transcript) => {
+            askInput.value = transcript;
+            handleAsk();
+          }, () => this.say('I could not hear that — try typing your question instead.'));
+        });
+      }
+    }
   }
 
   getAvatarSVG(mood) {
@@ -170,7 +197,7 @@ export class CompanionUI {
     }
 
     return `
-      <svg viewBox="0 0 110 110" width="100%" height="100%">
+      <svg viewBox="0 0 110 110" width="100%" height="100%" aria-hidden="true" focusable="false">
         <circle cx="55" cy="55" r="48" fill="none" stroke="rgba(255, 215, 0, 0.4)" stroke-width="1.5" stroke-dasharray="4 6"/>
         <ellipse cx="55" cy="58" rx="34" ry="38" fill="url(#avatar-grad)"/>
         <ellipse cx="55" cy="65" rx="20" ry="24" fill="#fdfaf4" opacity="0.92"/>
@@ -212,10 +239,16 @@ export class CompanionUI {
   say(text) {
     const bubble = document.getElementById('companion-text');
     if (!bubble) return;
-
+    text = String(text ?? '');
+    if (this.speechTimeout) clearInterval(this.speechTimeout);
+    // Screen readers + reduced-motion users get the whole message at once;
+    // the typewriter would otherwise spam the aria-live region per character.
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      bubble.textContent = text;
+      return;
+    }
     bubble.textContent = '';
     let i = 0;
-    if (this.speechTimeout) clearInterval(this.speechTimeout);
 
     this.speechTimeout = setInterval(() => {
       if (i < text.length) {
@@ -235,16 +268,17 @@ export class CompanionUI {
     this.unlockedHintIndex = 0;
 
     container.innerHTML = hints.map((h, idx) => `
-      <div class="hint-step-item ${idx === 0 ? 'unlocked' : ''}" id="hint-step-${idx + 1}" data-index="${idx}">
-        <strong>${h.title}:</strong>
-        <span>${idx === 0 ? h.content : '🔒 Tap to unlock clue'}</span>
+      <div class="hint-step-item ${idx === 0 ? 'unlocked' : ''}" id="hint-step-${idx + 1}" data-index="${idx}" role="button" tabindex="0" aria-expanded="${idx === 0}" aria-label="${escapeHtml(h.title)}${idx === 0 ? '' : ' — activate to unlock'}">
+        <strong>${escapeHtml(h.title)}:</strong>
+        <span>${idx === 0 ? escapeHtml(h.content) : '🔒 Tap to unlock clue'}</span>
       </div>
     `).join('');
 
     container.querySelectorAll('.hint-step-item').forEach(item => {
-      item.addEventListener('click', () => {
-        const idx = parseInt(item.dataset.index, 10);
-        this.unlockHint(idx);
+      const unlock = () => this.unlockHint(parseInt(item.dataset.index, 10));
+      item.addEventListener('click', unlock);
+      item.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); unlock(); }
       });
     });
   }
@@ -254,7 +288,8 @@ export class CompanionUI {
     const item = document.getElementById(`hint-step-${idx + 1}`);
     if (item) {
       item.classList.add('unlocked');
-      item.innerHTML = `<strong>${this.currentHints[idx].title}:</strong> <span>${this.currentHints[idx].content}</span>`;
+      item.setAttribute('aria-expanded', 'true');
+      item.innerHTML = `<strong>${escapeHtml(this.currentHints[idx].title)}:</strong> <span>${escapeHtml(this.currentHints[idx].content)}</span>`;
       tutor.setMood('patient', this.currentHints[idx].content);
       speech.speak(this.currentHints[idx].content);
     }

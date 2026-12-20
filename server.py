@@ -15,8 +15,22 @@ import urllib.request
 import random
 import time
 
-PORT = 8000
+# Bind to localhost by default: the API can save an API key / progress, so it
+# must not be reachable from the LAN unless explicitly opted in via PRIMER_HOST.
+HOST = os.environ.get('PRIMER_HOST', '127.0.0.1')
+try:
+    PORT = int(os.environ.get('PRIMER_PORT', '8000'))
+except ValueError:
+    PORT = 8000
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+# Only these extensions are ever served as static files. This keeps .env,
+# config.json (saved API key), primer_data.json, server.py, *.md etc. private
+# even though they live next to index.html.
+STATIC_EXTENSIONS = {'.html', '.css', '.js', '.mjs', '.json', '.png', '.jpg',
+                     '.jpeg', '.gif', '.svg', '.webp', '.ico', '.woff', '.woff2'}
+# ...except these JSON files, which hold secrets / learner data.
+BLOCKED_STATIC_FILES = {'config.json', 'primer_data.json', 'package.json', 'package-lock.json'}
+MAX_BODY_BYTES = 256 * 1024
 DATA_FILE = os.path.join(BASE_DIR, 'primer_data.json')
 ENV_FILE = os.path.join(BASE_DIR, '.env')
 CONFIG_FILE = os.path.join(BASE_DIR, 'config.json')
@@ -50,10 +64,20 @@ def load_config():
 
     return {"gemini_api_key": api_key, "model": "gemini-1.5-flash"}
 
+def _atomic_write_json(path, data, private=False):
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(data, f, indent=2)
+    if private:
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+    os.replace(tmp, path)
+
 def save_config(config):
     try:
-        with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
-            json.dump(config, f, indent=2)
+        _atomic_write_json(CONFIG_FILE, config, private=True)
     except Exception as e:
         print(f"Error saving config: {e}", file=sys.stderr)
 
@@ -70,7 +94,7 @@ def call_gemini_api(prompt, system_instruction="", api_key=None):
 
     models = ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-1.5-flash"]
     for model_name in models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"temperature": 0.75, "maxOutputTokens": 1000}
@@ -82,7 +106,7 @@ def call_gemini_api(prompt, system_instruction="", api_key=None):
             req = urllib.request.Request(
                 url,
                 data=json.dumps(payload).encode('utf-8'),
-                headers={'Content-Type': 'application/json'}
+                headers={'Content-Type': 'application/json', 'x-goog-api-key': api_key}
             )
             with urllib.request.urlopen(req, timeout=12) as response:
                 res_data = json.loads(response.read().decode('utf-8'))
@@ -112,8 +136,7 @@ def load_data():
 
 def save_data(data):
     try:
-        with open(DATA_FILE, 'w', encoding='utf-8') as f:
-            json.dump(data, f, indent=2)
+        _atomic_write_json(DATA_FILE, data, private=True)
     except Exception as e:
         print(f"Error saving data: {e}", file=sys.stderr)
 
@@ -121,29 +144,41 @@ class PrimerHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=BASE_DIR, **kwargs)
 
+    # Same-origin app: no CORS grant needed. (A wildcard grant plus the
+    # key-saving endpoint would let any website a parent visits POST to it.)
     def do_OPTIONS(self):
-        self.send_response(200)
-        self.send_header('Access-Control-Allow-Origin', '*')
-        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-        self.send_header('Access-Control-Allow-Headers', 'Content-Type, X-Gemini-Key')
+        self.send_response(204)
+        self.send_header('Allow', 'GET, HEAD, POST, OPTIONS')
         self.end_headers()
 
+    def end_headers(self):
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Referrer-Policy', 'no-referrer')
+        super().end_headers()
+
     def send_json(self, data, status=200):
+        payload = json.dumps(data).encode('utf-8')
         self.send_response(status)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
-        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Content-Length', str(len(payload)))
         self.end_headers()
-        self.wfile.write(json.dumps(data).encode('utf-8'))
+        try:
+            self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def parse_body(self):
         try:
-            length = int(self.headers.get('Content-Length', 0))
-            if length > 0:
-                raw = self.rfile.read(length).decode('utf-8')
-                return json.loads(raw)
+            length = int(self.headers.get('Content-Length') or 0)
+        except (TypeError, ValueError):
+            return {}
+        if length <= 0 or length > MAX_BODY_BYTES:
+            return {}
+        try:
+            parsed = json.loads(self.rfile.read(length).decode('utf-8'))
         except Exception:
-            pass
-        return {}
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
 
     def get_api_key(self, body):
         return body.get('apiKey') or self.headers.get('X-Gemini-Key') or load_config().get('gemini_api_key')
@@ -175,7 +210,40 @@ class PrimerHandler(http.server.SimpleHTTPRequestHandler):
             })
             return
 
-        return super().do_GET()
+        return self.serve_static()
+
+    def do_HEAD(self):
+        self.serve_static(head_only=True)
+
+    def serve_static(self, head_only=False):
+        """Serve only allow-listed static assets inside BASE_DIR.
+
+        Blocks dotfiles (.env), config/data JSON, source files, directory
+        listings, and path traversal / symlink escapes.
+        """
+        raw_path = urllib.parse.unquote(urllib.parse.urlparse(self.path).path)
+        if raw_path in ('', '/'):
+            raw_path = '/index.html'
+        parts = [part for part in raw_path.split('/') if part not in ('', '.')]
+        if (any(part == '..' or part.startswith('.') for part in parts)
+                or not parts
+                or parts[-1].lower() in BLOCKED_STATIC_FILES
+                or os.path.splitext(parts[-1])[1].lower() not in STATIC_EXTENSIONS):
+            self.send_error(404, 'Not found')
+            return
+        full_path = os.path.realpath(os.path.join(BASE_DIR, *parts))
+        if os.path.commonpath([full_path, BASE_DIR]) != BASE_DIR or not os.path.isfile(full_path):
+            self.send_error(404, 'Not found')
+            return
+        # Hand the validated, re-encoded path to the stdlib sender.
+        self.path = '/' + '/'.join(urllib.parse.quote(part) for part in parts)
+        if head_only:
+            # send_head() writes headers only and returns the file object.
+            f = self.send_head()
+            if f:
+                f.close()
+        else:
+            super().do_GET()
 
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
@@ -185,7 +253,7 @@ class PrimerHandler(http.server.SimpleHTTPRequestHandler):
 
         # 0. Set/Update API Key
         if path == '/api/config':
-            new_key = body.get('geminiApiKey', '').strip()
+            new_key = str(body.get('geminiApiKey') or '').strip()
             save_config({"gemini_api_key": new_key, "model": "gemini-1.5-flash"})
             self.send_json({"success": True, "hasKey": bool(new_key)})
             return
@@ -198,7 +266,10 @@ class PrimerHandler(http.server.SimpleHTTPRequestHandler):
             child_name = body.get('name', 'Nell')
             age = body.get('age', 6)
             theme = body.get('theme', 'dragons')
-            mastery_score = body.get('masteryScore', 50) # 0 - 100
+            try:
+                mastery_score = min(100, max(0, float(body.get('masteryScore', 50))))
+            except (TypeError, ValueError):
+                mastery_score = 50 # 0 - 100
             specific_skill = body.get('skillKey', 'phonics')
 
             # Use Gemini if available
@@ -524,8 +595,8 @@ class PrimerHandler(http.server.SimpleHTTPRequestHandler):
 
         # 5. Conversational AI Tutor ("Ask Aether Anything")
         elif path == '/api/tutor/chat':
-            child_name = body.get('name', 'Nell')
-            query = body.get('query', '')
+            child_name = str(body.get('name') or 'Nell')
+            query = str(body.get('query') or '')
 
             if api_key and query:
                 system_prompt = (
@@ -585,9 +656,11 @@ class PrimerHandler(http.server.SimpleHTTPRequestHandler):
         # 7. Save Progress
         elif path == '/api/progress':
             data = load_data()
-            if 'profile' in body:
+            if isinstance(body.get('profile'), dict):
+                if not isinstance(data.get('profile'), dict):
+                    data['profile'] = {}
                 data['profile'].update(body['profile'])
-            if 'mastery' in body:
+            if isinstance(body.get('mastery'), dict):
                 data['mastery'] = body['mastery']
             save_data(data)
             self.send_json({"success": True, "saved": data})
@@ -596,14 +669,20 @@ class PrimerHandler(http.server.SimpleHTTPRequestHandler):
         self.send_json({"error": "Endpoint not found"}, status=404)
 
 def run_server():
-    socketserver.TCPServer.allow_reuse_address = True
-    with socketserver.TCPServer(("", PORT), PrimerHandler) as httpd:
-        print(f"================================================================")
-        print(f"  THE PRIMER — REAL-TIME ADAPTIVE AI ENGINE STARTED")
-        print(f"  URL: http://localhost:{PORT}")
-        print(f"  API Health: http://localhost:{PORT}/api/health")
-        print(f"================================================================")
-        httpd.serve_forever()
+    # Threaded so one slow Gemini call does not freeze static file serving.
+    socketserver.ThreadingTCPServer.allow_reuse_address = True
+    socketserver.ThreadingTCPServer.daemon_threads = True
+    with socketserver.ThreadingTCPServer((HOST, PORT), PrimerHandler) as httpd:
+        print("================================================================")
+        print("  THE PRIMER — REAL-TIME ADAPTIVE AI ENGINE STARTED")
+        print(f"  URL: http://{HOST}:{PORT}  (no API key needed)")
+        print(f"  API Health: http://{HOST}:{PORT}/api/health")
+        print("  Press Ctrl+C to stop.")
+        print("================================================================")
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            print("\nThe Primer has closed its pages. Goodbye!")
 
 if __name__ == '__main__':
     run_server()
